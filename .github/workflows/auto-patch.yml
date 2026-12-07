@@ -73,21 +73,24 @@ jobs:
           curl -L "${{ steps.cf.outputs.download_url }}" -o work/addon.zip
           unzip -q work/addon.zip -d work/unpacked
 
-          # Sucht case-insensitive nach resources.lua / Resources.lua
           TARGET_FILE=$(find work/unpacked -type f -iname "resources.lua" | head -n 1)
           if [ -z "$TARGET_FILE" ]; then
-            echo "FEHLER: Keine resources.lua / Resources.lua gefunden. Vorhandene Lua-Dateien:"
-            find work/unpacked -type f -iname "*.lua"
+            echo "FEHLER: Keine resources.lua / Resources.lua gefunden."
             exit 1
           fi
 
           echo "Gefundene Datei: $TARGET_FILE"
 
-          # Dry-Run direkt auf die gefundene Datei (ignoriert Groß-/Kleinschreibung im Patch-Header)
-          patch --dry-run "$TARGET_FILE" < combo_points.patch
+          # Wandelt UTF-16 (falls vorhanden) in UTF-8 um und entfernt Windows-Zeilenumbrüche (\r)
+          if file combo_points.patch | grep -q "UTF-16"; then
+            iconv -f UTF-16 -t UTF-8 combo_points.patch | tr -d '\r' > work/clean.patch
+          else
+            tr -d '\r' < combo_points.patch > work/clean.patch
+          fi
 
-          # Patch endgültig anwenden
-          patch "$TARGET_FILE" < combo_points.patch
+          # Dry-Run & Patch anwenden
+          patch --dry-run --ignore-whitespace "$TARGET_FILE" < work/clean.patch
+          patch --ignore-whitespace "$TARGET_FILE" < work/clean.patch
 
           # Gepatchtes Addon wieder sauber als ZIP packen
           (cd work/unpacked && zip -rq "../../MFNameplates-patched.zip" .)
