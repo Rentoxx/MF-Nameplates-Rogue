@@ -81,16 +81,20 @@ jobs:
 
           echo "Gefundene Datei: $TARGET_FILE"
 
-          # Wandelt UTF-16 (falls vorhanden) in UTF-8 um und entfernt Windows-Zeilenumbrüche (\r)
+          # Patch-Datei in sauberes UTF-8 ohne \r umwandeln
           if file combo_points.patch | grep -q "UTF-16"; then
             iconv -f UTF-16 -t UTF-8 combo_points.patch | tr -d '\r' > work/clean.patch
           else
             tr -d '\r' < combo_points.patch > work/clean.patch
           fi
 
+          # Zeilenumbrüche der Ziel-Datei ebenfalls auf LF angleichen
+          tr -d '\r' < "$TARGET_FILE" > work/target_lf.lua
+          mv work/target_lf.lua "$TARGET_FILE"
+
           # Dry-Run & Patch anwenden
-          patch --dry-run --ignore-whitespace "$TARGET_FILE" < work/clean.patch
-          patch --ignore-whitespace "$TARGET_FILE" < work/clean.patch
+          patch --dry-run "$TARGET_FILE" < work/clean.patch
+          patch "$TARGET_FILE" < work/clean.patch
 
           # Gepatchtes Addon wieder sauber als ZIP packen
           (cd work/unpacked && zip -rq "../../MFNameplates-patched.zip" .)
