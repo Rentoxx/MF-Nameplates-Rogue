@@ -20,20 +20,34 @@ jobs:
         env:
           CF_API_KEY: ${{ secrets.CF_API_KEY }}
         run: |
-          RESPONSE=$(curl -s -H "Accept: application/json" -H "x-api-key: $CF_API_KEY" \
-            "https://api.curseforge.com/v1/mods/1763027/files?pageSize=10")
-
-          # Nimmt das neueste Stable-Release (releaseType == 1)
-          FILE_ID=$(echo "$RESPONSE" | jq -r '[.data[] | select(.releaseType == 1)][0].id')
-          FILE_NAME=$(echo "$RESPONSE" | jq -r '[.data[] | select(.releaseType == 1)][0].fileName')
-          DOWNLOAD_URL=$(echo "$RESPONSE" | jq -r '[.data[] | select(.releaseType == 1)][0].downloadUrl')
-
-          if [ -z "$FILE_ID" ] || [ "$FILE_ID" = "null" ]; then
-            echo "Keine Datei gefunden – bitte CF_API_KEY prüfen."
+          if [ -z "$CF_API_KEY" ]; then
+            echo "FEHLER: Secret CF_API_KEY ist leer oder nicht als Repository Secret hinterlegt!"
             exit 1
           fi
 
-          # Bereinigt den Dateinamen als Release-Tag (z. B. MFNameplates-1.4.0)
+          HTTP_CODE=$(curl -s -w "%{http_code}" -o response.json \
+            -H "Accept: application/json" \
+            -H "x-api-key: $CF_API_KEY" \
+            "https://api.curseforge.com/v1/mods/1763027/files?pageSize=20")
+
+          if [ "$HTTP_CODE" != "200" ]; then
+            echo "CurseForge API Fehler (HTTP $HTTP_CODE):"
+            cat response.json
+            exit 1
+          fi
+
+          # Nimmt das neueste Release (1), oder falls keins vorhanden das neueste Beta (2)
+          FILE_JSON=$(jq -c '[.data[] | select(.releaseType == 1)][0] // [.data[] | select(.releaseType == 2)][0]' response.json)
+          FILE_ID=$(echo "$FILE_JSON" | jq -r '.id')
+          FILE_NAME=$(echo "$FILE_JSON" | jq -r '.fileName')
+          DOWNLOAD_URL=$(echo "$FILE_JSON" | jq -r '.downloadUrl')
+
+          if [ -z "$FILE_ID" ] || [ "$FILE_ID" = "null" ]; then
+            echo "Keine passende Datei in der API-Antwort gefunden:"
+            cat response.json
+            exit 1
+          fi
+
           TAG="${FILE_NAME%.zip}"
           echo "file_id=$FILE_ID" >> $GITHUB_OUTPUT
           echo "file_name=$FILE_NAME" >> $GITHUB_OUTPUT
