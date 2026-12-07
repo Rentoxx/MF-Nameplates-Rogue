@@ -73,21 +73,21 @@ jobs:
           curl -L "${{ steps.cf.outputs.download_url }}" -o work/addon.zip
           unzip -q work/addon.zip -d work/unpacked
 
-          # Findet resources.lua automatisch im entpackten Addon-Ordner
-          TARGET_FILE=$(find work/unpacked -type f -name "resources.lua" | head -n 1)
+          # Sucht case-insensitive nach resources.lua / Resources.lua
+          TARGET_FILE=$(find work/unpacked -type f -iname "resources.lua" | head -n 1)
           if [ -z "$TARGET_FILE" ]; then
-            echo "FEHLER: resources.lua wurde im Addon nicht gefunden!"
+            echo "FEHLER: Keine resources.lua / Resources.lua gefunden. Vorhandene Lua-Dateien:"
+            find work/unpacked -type f -iname "*.lua"
             exit 1
           fi
 
-          TARGET_DIR=$(dirname "$TARGET_FILE")
-          PATCH_PATH="$PWD/combo_points.patch"
+          echo "Gefundene Datei: $TARGET_FILE"
 
-          # Dry-Run: Bricht sofort ab, falls der Autor die Zeilen geändert hat
-          (cd "$TARGET_DIR" && patch --dry-run -p1 < "$PATCH_PATH")
+          # Dry-Run direkt auf die gefundene Datei (ignoriert Groß-/Kleinschreibung im Patch-Header)
+          patch --dry-run "$TARGET_FILE" < combo_points.patch
 
           # Patch endgültig anwenden
-          (cd "$TARGET_DIR" && patch -p1 < "$PATCH_PATH")
+          patch "$TARGET_FILE" < combo_points.patch
 
           # Gepatchtes Addon wieder sauber als ZIP packen
           (cd work/unpacked && zip -rq "../../MFNameplates-patched.zip" .)
