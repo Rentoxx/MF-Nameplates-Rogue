@@ -1,0 +1,88 @@
+name: Auto-Patch MF Nameplates
+
+on:
+  schedule:
+    - cron: "0 */4 * * *" # Prüft alle 4 Stunden auf Updates
+  workflow_dispatch:       # Ermöglicht manuellen Start per Klick
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Repository auschecken
+        uses: actions/checkout@v4
+
+      - name: Neueste MF Nameplates Version von CurseForge abrufen
+        id: cf
+        env:
+          CF_API_KEY: ${{ secrets.CF_API_KEY }}
+        run: |
+          RESPONSE=$(curl -s -H "Accept: application/json" -H "x-api-key: $CF_API_KEY" \
+            "https://api.curseforge.com/v1/mods/1763027/files?pageSize=10")
+
+          # Nimmt das neueste Stable-Release (releaseType == 1)
+          FILE_ID=$(echo "$RESPONSE" | jq -r '[.data[] | select(.releaseType == 1)][0].id')
+          FILE_NAME=$(echo "$RESPONSE" | jq -r '[.data[] | select(.releaseType == 1)][0].fileName')
+          DOWNLOAD_URL=$(echo "$RESPONSE" | jq -r '[.data[] | select(.releaseType == 1)][0].downloadUrl')
+
+          if [ -z "$FILE_ID" ] || [ "$FILE_ID" = "null" ]; then
+            echo "Keine Datei gefunden – bitte CF_API_KEY prüfen."
+            exit 1
+          fi
+
+          # Bereinigt den Dateinamen als Release-Tag (z. B. MFNameplates-1.4.0)
+          TAG="${FILE_NAME%.zip}"
+          echo "file_id=$FILE_ID" >> $GITHUB_OUTPUT
+          echo "file_name=$FILE_NAME" >> $GITHUB_OUTPUT
+          echo "download_url=$DOWNLOAD_URL" >> $GITHUB_OUTPUT
+          echo "tag=$TAG" >> $GITHUB_OUTPUT
+
+      - name: Prüfen ob Release schon existiert
+        id: check_release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "${{ steps.cf.outputs.tag }}" >/dev/null 2>&1; then
+            echo "exists=true" >> $GITHUB_OUTPUT
+            echo "Version ${{ steps.cf.outputs.tag }} wurde bereits gebaut."
+          else
+            echo "exists=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Addon herunterladen, Patch testen und anwenden
+        if: steps.check_release.outputs.exists == 'false'
+        run: |
+          mkdir -p work
+          curl -L "${{ steps.cf.outputs.download_url }}" -o work/addon.zip
+          unzip -q work/addon.zip -d work/unpacked
+
+          # Findet resources.lua automatisch im entpackten Addon-Ordner
+          TARGET_FILE=$(find work/unpacked -type f -name "resources.lua" | head -n 1)
+          if [ -z "$TARGET_FILE" ]; then
+            echo "FEHLER: resources.lua wurde im Addon nicht gefunden!"
+            exit 1
+          fi
+
+          TARGET_DIR=$(dirname "$TARGET_FILE")
+          PATCH_PATH="$PWD/combo_points.patch"
+
+          # Dry-Run: Bricht sofort ab, falls der Autor die Zeilen geändert hat
+          (cd "$TARGET_DIR" && patch --dry-run -p1 < "$PATCH_PATH")
+
+          # Patch endgültig anwenden
+          (cd "$TARGET_DIR" && patch -p1 < "$PATCH_PATH")
+
+          # Gepatchtes Addon wieder sauber als ZIP packen
+          (cd work/unpacked && zip -rq "../../MFNameplates-patched.zip" .)
+
+      - name: GitHub Release für WowUp erstellen
+        if: steps.check_release.outputs.exists == 'false'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.cf.outputs.tag }}
+          name: "MF Nameplates (${{ steps.cf.outputs.tag }}) + ComboPoints Patch"
+          body: "Automatisch gepatchte Version von ${{ steps.cf.outputs.file_name }}."
+          files: MFNameplates-patched.zip
